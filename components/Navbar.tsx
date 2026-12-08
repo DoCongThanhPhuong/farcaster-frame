@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Bookmark, Check } from 'lucide-react';
 import sdk from '@farcaster/frame-sdk';
 import { I18N, LOCALES, LOCALE_META, type Locale } from '@/lib/i18n';
+import { ICON_URL } from '@/lib/url';
 
 interface NavbarProps {
   locale: Locale;
@@ -33,17 +34,8 @@ export function Navbar({ locale, onLocaleChange, user, isInMiniApp }: NavbarProp
     <header className="w-full border-b border-line bg-surface sticky top-0 z-40 px-3 sm:px-6 pt-[env(safe-area-inset-top)]">
       <div className="max-w-6xl mx-auto h-13 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div
-            className="w-8 h-8 rounded-lg bg-brand flex items-center justify-center shrink-0 relative overflow-hidden"
-            aria-hidden="true"
-          >
-            <svg viewBox="0 0 24 24" className="w-4.5 h-4.5" fill="none">
-              <path
-                d="M13.5 2.5L5.5 13h5.2l-1.2 8.5L18.5 11h-5.3L13.5 2.5Z"
-                fill="#FFFFFF"
-              />
-            </svg>
-            <span className="absolute bottom-0 right-0 w-2.5 h-2.5 bg-signal" />
+          <div className="w-8 h-8 bg-[#0099db] border-2 border-[#181425] flex items-center justify-center shrink-0" aria-hidden="true">
+            <img src={ICON_URL} alt="" width={26} height={26} className="[image-rendering:pixelated]" />
           </div>
 
           <div className="flex items-center gap-2 min-w-0">

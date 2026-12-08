@@ -1,12 +1,11 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@farcaster/quick-auth';
-import { dailyLevel, dailyNumber, maxScore } from '@/lib/levels';
-import { getDailyTop, getPlayerStanding, isLeaderboardConfigured, submitDailyScore } from '@/lib/leaderboard';
+import { dailyNumber, submissionError } from '@/lib/levels';
+import { claimSubmitSlot, getDailyTop, getPlayerStanding, isLeaderboardConfigured, submitDailyScore } from '@/lib/leaderboard';
 import { resolveBaseUrl } from '@/lib/url';
 
 const quickAuth = createClient();
 const USERNAME_RE = /^[a-z0-9][a-z0-9._-]{0,31}$/i;
-const SUBMIT_GRACE_MS = 10 * 60 * 1000;
 
 const notConfigured = () =>
   NextResponse.json({ configured: false, error: 'Leaderboard is not configured' }, { status: 503 });
@@ -52,18 +51,16 @@ export async function POST(req: Request) {
   if (!Number.isInteger(day) || !Number.isInteger(score)) {
     return NextResponse.json({ error: 'day and score must be integers' }, { status: 400 });
   }
-  // A run started just before UTC midnight still counts for its own day if it ends within the grace window.
-  const now = Date.now();
-  if (day !== dailyNumber(now) && day !== dailyNumber(now - SUBMIT_GRACE_MS)) {
-    return NextResponse.json({ error: 'That daily challenge has ended' }, { status: 409 });
-  }
   // The server rebuilds the level, so a score above what it can award is rejected outright.
   // shortcut: the client still reports its own score, so anyone with a token can post the max; verify runs server-side before attaching prizes.
-  if (score < 0 || score > maxScore(dailyLevel(day))) {
-    return NextResponse.json({ error: 'Score is not possible on this level' }, { status: 400 });
-  }
+  const refused = submissionError(day, score);
+  if (refused === 'ended') return NextResponse.json({ error: 'That daily challenge has ended' }, { status: 409 });
+  if (refused) return NextResponse.json({ error: 'Score is not possible on this level' }, { status: 400 });
   if (!isLeaderboardConfigured()) return notConfigured();
 
+  if (!(await claimSubmitSlot(fid))) {
+    return NextResponse.json({ error: 'Too many submissions, wait a moment' }, { status: 429 });
+  }
   const me = await submitDailyScore(day, fid, score, username);
   const top = await getDailyTop(day);
   return NextResponse.json({ configured: true, day, top, me });

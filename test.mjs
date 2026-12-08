@@ -24,6 +24,32 @@ for (let i = 0; i < 30; i++) {
 
 assert(started, 'Server failed to start within timeout');
 
+// Sprite rows must all be 10 wide and use known palette keys; level time limits must be sane.
+{
+  const { RUNNER, PAL } = await import('./lib/sprites.ts');
+  for (const [name, rows] of Object.entries(RUNNER)) {
+    assert.strictEqual(rows.length, 13, `${name}: 13 rows`);
+    for (const row of rows) {
+      assert.strictEqual(row.length, 10, `${name}: row "${row}" must be 10 wide`);
+      for (const c of row) assert(c === '.' || PAL[c], `${name}: unknown palette key ${c}`);
+    }
+  }
+  const { LEVELS, levelTimeSeconds, maxScore, submissionError, dailyLevel, dailyNumber, SUBMIT_GRACE_MS } = await import('./lib/levels.ts');
+  // Daily submission rules: today ok, previous day only inside the grace window, scores above max refused.
+  const nowMs = Date.UTC(2026, 0, 10, 12, 0, 0);
+  const today = dailyNumber(nowMs);
+  assert.strictEqual(submissionError(today, 100, nowMs), null);
+  assert.strictEqual(submissionError(today - 1, 100, nowMs), 'ended');
+  const justAfterMidnight = Date.UTC(2026, 0, 11, 0, 0, 0) + SUBMIT_GRACE_MS - 1000;
+  assert.strictEqual(submissionError(dailyNumber(justAfterMidnight) - 1, 100, justAfterMidnight), null);
+  assert.strictEqual(submissionError(today, maxScore(dailyLevel(today)) + 1, nowMs), 'impossible');
+  assert.strictEqual(submissionError(today, -1, nowMs), 'impossible');
+  for (const level of LEVELS) {
+    assert(levelTimeSeconds(level) >= 60, `${level.name}: time limit too short`);
+    assert(maxScore(level) > 0, `${level.name}: maxScore must be positive`);
+  }
+}
+
 try {
   const resHome = await fetch(`http://localhost:${PORT}/`);
   assert.strictEqual(resHome.status, 200);
@@ -144,6 +170,8 @@ try {
   // Leaderboard storage against a minimal in-memory Upstash REST server.
   const zsets = new Map();
   const hashes = new Map();
+  const slots = new Set();
+  let zrangeCalls = 0;
   const run = ([cmd, key, ...a]) => {
     const z = zsets.get(key) ?? new Map();
     const desc = () => [...z].sort((x, y) => y[1] - x[1]);
@@ -156,6 +184,7 @@ try {
         return 1;
       }
       case 'expire': return 1;
+      case 'set': { if (slots.has(key)) return null; slots.add(key); return 'OK'; } // NX only
       case 'hset': {
         const h = hashes.get(key) ?? new Map();
         for (let i = 0; i < a.length; i += 2) h.set(String(a[i]), a[i + 1]);
@@ -165,7 +194,7 @@ try {
       case 'hmget': return a.map((f) => hashes.get(key)?.get(String(f)) ?? null);
       case 'zscore': return z.has(a[0]) ? String(z.get(a[0])) : null;
       case 'zrevrank': { const i = desc().findIndex(([m]) => m === a[0]); return i < 0 ? null : i; }
-      case 'zrange': return desc().slice(Number(a[0]), Number(a[1]) + 1).flatMap(([m, s]) => [m, String(s)]);
+      case 'zrange': zrangeCalls++; return desc().slice(Number(a[0]), Number(a[1]) + 1).flatMap(([m, s]) => [m, String(s)]);
       default: throw new Error(`fake redis: unsupported ${cmd}`);
     }
   };
@@ -198,6 +227,12 @@ try {
       { rank: 2, fid: 111, username: 'alice', score: 300 },
     ]);
     assert.deepStrictEqual(await lb.getDailyTop(8), []);
+    const before = zrangeCalls;
+    await lb.getDailyTop(7);
+    await lb.getDailyTop(7);
+    assert(zrangeCalls - before <= 1, 'Top 10 must be cached between submits');
+    assert.strictEqual(await lb.claimSubmitSlot(555), true);
+    assert.strictEqual(await lb.claimSubmitSlot(555), false, 'Second submit inside the window must be refused');
   } finally {
     fakeRedis.close();
   }

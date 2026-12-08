@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server';
-import { resolveBaseUrl } from '@/lib/url';
+import { DEFAULT_HOST, ICON_URL, resolveBaseUrl } from '@/lib/url';
 
 export async function GET(req: Request) {
-  const baseUrl = resolveBaseUrl(req.headers, 'farcaster-frame-sepia.vercel.app');
+  const baseUrl = resolveBaseUrl(req.headers, DEFAULT_HOST);
 
   const manifest = {
     accountAssociation: {
@@ -19,12 +19,12 @@ export async function GET(req: Request) {
     frame: {
       version: '1',
       name: 'FarBase Rush',
-      iconUrl: `${baseUrl}/icon.png`,
+      iconUrl: `${baseUrl}${ICON_URL}`,
       homeUrl: baseUrl,
       imageUrl: `${baseUrl}/opengraph-image`,
       buttonTitle: 'Play FarBase Rush',
       splashImageUrl: `${baseUrl}/splash.png`,
-      splashBackgroundColor: '#0d0f12',
+      splashBackgroundColor: '#181425',
     },
   };
 

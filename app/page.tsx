@@ -1,1 +1,1 @@
-export { AirdropApp as default } from '@/components/AirdropApp';
+export { GameApp as default } from '@/components/GameApp';

@@ -10,7 +10,6 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
-  Heart,
   HelpCircle,
   X,
   Lock,
@@ -24,7 +23,10 @@ import {
   Skull,
 } from 'lucide-react';
 import { shareCast } from './ShareCastCard';
-import { LEVELS, POINTS, dailyLevel, dailyNumber, type PlatformType } from '@/lib/levels';
+import { drawHud } from '@/lib/pixelHud';
+import { audio } from '@/lib/audio';
+import { CANVAS_HEIGHT, CANVAS_WIDTH, drawBackdrop, drawRunner } from '@/lib/render';
+import { LEVELS, POINTS, dailyLevel, dailyNumber, levelTimeSeconds, type PlatformType } from '@/lib/levels';
 import { formatUtcCountdown, I18N, type DeathCause, type Locale } from '@/lib/i18n';
 
 interface BaseMarioGameProps {
@@ -34,84 +36,7 @@ interface BaseMarioGameProps {
   onDailyRunEnd?: (run: { day: number; score: number }) => void;
 }
 
-class RetroAudio {
-  private ctx: AudioContext | null = null;
-  public enabled = true;
 
-  private play(
-    type: OscillatorType,
-    freqs: [number, number] | number[],
-    dur: number,
-    vol: number,
-    ramp?: 'exp' | 'lin'
-  ) {
-    if (!this.enabled || typeof window === 'undefined' || !('AudioContext' in window)) return;
-    try {
-      this.ctx ??= new window.AudioContext();
-      if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
-      const t0 = this.ctx.currentTime;
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-      osc.type = type;
-      osc.connect(gain);
-      gain.connect(this.ctx.destination);
-      if (ramp && freqs.length === 2) {
-        osc.frequency.setValueAtTime(freqs[0], t0);
-        if (ramp === 'lin') osc.frequency.linearRampToValueAtTime(freqs[1], t0 + dur);
-        else osc.frequency.exponentialRampToValueAtTime(freqs[1], t0 + dur);
-      } else {
-        freqs.forEach((f, i) => osc.frequency.setValueAtTime(f, t0 + i * 0.055));
-      }
-      gain.gain.setValueAtTime(vol, t0);
-      gain.gain.exponentialRampToValueAtTime(0.01, t0 + dur);
-      osc.start(t0);
-      osc.stop(t0 + dur);
-    } catch {}
-  }
-
-  jump() {
-    this.play('square', [170, 480], 0.11, 0.13, 'exp');
-  }
-  coin() {
-    this.play('sine', [987, 987, 1318], 0.25, 0.18);
-  }
-  stomp() {
-    this.play('triangle', [210, 48], 0.14, 0.28, 'exp');
-  }
-  bonk() {
-    this.play('sawtooth', [420, 68], 0.2, 0.3, 'exp');
-  }
-  powerUp() {
-    this.play('triangle', [330, 392, 523, 659, 784], 0.34, 0.18);
-  }
-  gameOver() {
-    this.play('sawtooth', [280, 75], 0.45, 0.24, 'lin');
-  }
-}
-
-const audio = new RetroAudio();
-
-const CANVAS_WIDTH = 480;
-const CANVAS_HEIGHT = 280;
-
-const STARS = Array.from({ length: 24 }, (_, i) => ({
-  x: (i * 97 + 23) % CANVAS_WIDTH,
-  y: (i * 43 + 13) % 140,
-  r: i % 4 === 0 ? 1.5 : 1,
-  phase: i * 0.7,
-}));
-
-const BUILDINGS = [
-  { x: 0, w: 38, h: 86, win: true },
-  { x: 44, w: 28, h: 62, win: false },
-  { x: 78, w: 46, h: 108, win: true },
-  { x: 130, w: 32, h: 74, win: false },
-  { x: 168, w: 52, h: 96, win: true },
-  { x: 226, w: 34, h: 68, win: true },
-  { x: 266, w: 44, h: 114, win: true },
-  { x: 316, w: 36, h: 78, win: false },
-];
-const SKYLINE_SPAN = 358;
 
 interface Particle {
   x: number;
@@ -144,152 +69,6 @@ function setupHiDpiCanvas(canvas: HTMLCanvasElement): CanvasRenderingContext2D |
   }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   return ctx;
-}
-
-function drawBackdrop(ctx: CanvasRenderingContext2D, cameraX: number, tick: number, reducedMotion: boolean) {
-  const sky = ctx.createLinearGradient(0, 0, 0, CANVAS_HEIGHT);
-  sky.addColorStop(0, '#0a0d12');
-  sky.addColorStop(0.6, '#101620');
-  sky.addColorStop(1, '#162030');
-  ctx.fillStyle = sky;
-  ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
-
-  // Base Cobalt orbital beacon
-  const moonX = 396 - (cameraX * 0.04) % 80;
-  ctx.fillStyle = 'rgba(0, 82, 255, 0.14)';
-  ctx.beginPath();
-  ctx.arc(moonX, 50, 34, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.fillStyle = 'rgba(59, 130, 246, 0.25)';
-  ctx.beginPath();
-  ctx.arc(moonX, 50, 16, 0, Math.PI * 2);
-  ctx.fill();
-
-  for (const s of STARS) {
-    const alpha = reducedMotion ? 0.45 : 0.25 + 0.4 * Math.abs(Math.sin(tick * 0.03 + s.phase));
-    ctx.fillStyle = `rgba(203, 213, 225, ${alpha.toFixed(2)})`;
-    ctx.fillRect(s.x, s.y, s.r, s.r);
-  }
-
-  // Far industrial skyline
-  const skyShift = (cameraX * 0.18) % SKYLINE_SPAN;
-  for (let rep = -1; rep <= 2; rep++) {
-    const base = rep * SKYLINE_SPAN - skyShift;
-    for (const b of BUILDINGS) {
-      const bx = base + b.x;
-      if (bx + b.w < -10 || bx > CANVAS_WIDTH + 10) continue;
-      const by = 240 - b.h;
-      ctx.fillStyle = '#0e131b';
-      ctx.fillRect(bx, by, b.w, b.h);
-      ctx.strokeStyle = 'rgba(54, 61, 74, 0.5)';
-      ctx.strokeRect(bx + 0.5, by + 0.5, b.w - 1, b.h - 1);
-
-      if (b.win) {
-        ctx.fillStyle = 'rgba(96, 165, 250, 0.16)';
-        for (let wy = by + 10; wy < 232; wy += 14) {
-          ctx.fillRect(bx + 6, wy, 5, 4);
-          if (b.w > 36) ctx.fillRect(bx + b.w - 12, wy, 5, 4);
-        }
-      }
-    }
-  }
-
-  // Midground slate ridges
-  const ridgeShift = (cameraX * 0.38) % 240;
-  ctx.fillStyle = '#141c27';
-  ctx.strokeStyle = 'rgba(59, 130, 246, 0.22)';
-  ctx.lineWidth = 1.2;
-  ctx.beginPath();
-  ctx.moveTo(-20, 242);
-  for (let rx = -240; rx <= CANVAS_WIDTH + 240; rx += 120) {
-    const px = rx - ridgeShift;
-    ctx.lineTo(px + 40, 200);
-    ctx.lineTo(px + 85, 218);
-    ctx.lineTo(px + 120, 192);
-  }
-  ctx.lineTo(CANVAS_WIDTH + 20, 242);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-  ctx.lineWidth = 1;
-}
-
-function drawRunner(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  facing: 'left' | 'right',
-  grounded: boolean,
-  vx: number,
-  vy: number,
-  animTick: number,
-  invulnerable: number
-) {
-  ctx.save();
-  ctx.translate(x, y);
-
-  if (invulnerable > 0) {
-    ctx.strokeStyle = 'rgba(59, 130, 246, 0.7)';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(w / 2, 13, 17, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.lineWidth = 1;
-  }
-
-  if (facing === 'left') {
-    ctx.translate(w, 0);
-    ctx.scale(-1, 1);
-  }
-
-  // Signal Orange scarf
-  const moving = Math.abs(vx) > 0.4 || !grounded;
-  const wave = moving ? Math.sin(animTick * 1.8) * 2.5 : 0;
-  ctx.fillStyle = '#FF5500';
-  ctx.beginPath();
-  ctx.moveTo(4, 11);
-  ctx.lineTo(-6 - (moving ? 3 : 0), 13 + wave);
-  ctx.lineTo(-4, 17 + wave * 0.6);
-  ctx.lineTo(5, 14);
-  ctx.closePath();
-  ctx.fill();
-
-  // White/slate tactical helmet
-  ctx.fillStyle = '#F3F4F6';
-  ctx.fillRect(3, 0, 14, 4);
-  ctx.fillStyle = '#1E293B';
-  ctx.fillRect(2, 3, 16, 9);
-
-  // Cyan-blue visor
-  ctx.fillStyle = '#38BDF8';
-  ctx.fillRect(9, 5, 8, 4);
-  ctx.fillStyle = '#E0F2FE';
-  ctx.fillRect(13, 6, 3, 2);
-
-  // Base Cobalt suit torso
-  ctx.fillStyle = '#0052FF';
-  ctx.fillRect(3, 12, 14, 9);
-  ctx.fillStyle = '#93C5FD';
-  ctx.fillRect(7, 14, 6, 5);
-
-  // Boots
-  ctx.fillStyle = '#E2E8F0';
-  if (!grounded) {
-    const tuck = vy < 0 ? -2 : 1;
-    ctx.fillRect(2, 20 + tuck, 6, 5);
-    ctx.fillRect(12, 19 + tuck, 6, 5);
-  } else if (Math.abs(vx) > 0.4) {
-    const stride = Math.sin(animTick * Math.PI) * 3.2;
-    ctx.fillRect(2 + stride, 21, 6, 5);
-    ctx.fillRect(12 - stride, 21, 6, 5);
-  } else {
-    ctx.fillRect(3, 21, 6, 5);
-    ctx.fillRect(11, 21, 6, 5);
-  }
-
-  ctx.restore();
 }
 
 export function BaseMarioGame({ locale, fid, onHighScoreChange, onDailyRunEnd }: BaseMarioGameProps) {
@@ -490,6 +269,13 @@ export function BaseMarioGame({ locale, fid, onHighScoreChange, onDailyRunEnd }:
       let shakeTicks = 0;
       let shakeMag = 0;
       let worldTick = 0;
+      // HUD state: coin counter, countdown (ticks @60/s), lerped score, juice timers
+      let coinsCollected = 0;
+      let coinPop = 0;
+      let hurtFlash = 0;
+      let shownScore = stateRef.current.score;
+      const levelTime = levelTimeSeconds(level);
+      let timeLeftTicks = levelTime * 60;
       let pendingCause: DeathCause | null = null;
 
       const triggerShake = (ticks: number, mag: number) => {
@@ -584,6 +370,7 @@ export function BaseMarioGame({ locale, fid, onHighScoreChange, onDailyRunEnd }:
         stateRef.current.deathCause = cause;
         setDeathCause(cause);
         triggerShake(14, 5);
+        hurtFlash = 6;
 
         const deathKey = fid ? `fc_farbase_deaths_${fid}` : 'fc_farbase_deaths';
         try {
@@ -622,6 +409,11 @@ export function BaseMarioGame({ locale, fid, onHighScoreChange, onDailyRunEnd }:
         }
         tickBudget -= FRAME_MS;
         worldTick++;
+        if (!flag.reached && --timeLeftTicks <= 0) {
+          timeLeftTicks = levelTime * 60;
+          recordDeath('pit'); // out of time costs a life, same as a fall
+          if (stateRef.current.gameState !== 'playing') return;
+        }
 
         const tr = I18N[localeRef.current];
         const keys = keysRef.current;
@@ -801,6 +593,8 @@ export function BaseMarioGame({ locale, fid, onHighScoreChange, onDailyRunEnd }:
                 player.vy = -6;
               } else {
                 audio.coin();
+                coinsCollected++;
+                coinPop = 8;
                 const gain = POINTS[coin.type];
                 stateRef.current.score += gain;
                 setScore(stateRef.current.score);
@@ -903,10 +697,10 @@ export function BaseMarioGame({ locale, fid, onHighScoreChange, onDailyRunEnd }:
           if (p.x + p.w < cameraX - 24 || p.x > cameraX + CANVAS_WIDTH + 24) continue;
 
           if (p.type === 'ground') {
-            ctx.fillStyle = '#0d1117';
+            ctx.fillStyle = '#733e39';
             ctx.fillRect(p.x, p.y, p.w, p.h);
 
-            ctx.strokeStyle = 'rgba(59, 130, 246, 0.1)';
+            ctx.strokeStyle = 'rgba(62, 39, 49, 0.5)';
             ctx.beginPath();
             for (let gx = p.x + 24; gx < p.x + p.w; gx += 28) {
               ctx.moveTo(gx, p.y + 6);
@@ -914,22 +708,22 @@ export function BaseMarioGame({ locale, fid, onHighScoreChange, onDailyRunEnd }:
             }
             ctx.stroke();
 
-            ctx.fillStyle = '#0052FF';
+            ctx.fillStyle = '#63c74d';
             ctx.fillRect(p.x, p.y, p.w, 6);
-            ctx.fillStyle = '#60A5FA';
+            ctx.fillStyle = '#fee761';
             ctx.fillRect(p.x, p.y, p.w, 1.5);
 
-            ctx.fillStyle = '#1f2937';
+            ctx.fillStyle = '#3e2731';
             ctx.fillRect(p.x, p.y + 6, 2, p.h - 6);
             ctx.fillRect(p.x + p.w - 2, p.y + 6, 2, p.h - 6);
           } else if (p.type === 'rugpull') {
             const jitterX = p.shake && !reducedMotion ? (Math.random() - 0.5) * 5 : 0;
             const danger = Boolean(p.falling || p.shake);
-            ctx.fillStyle = danger ? '#B91C1C' : '#334155';
+            ctx.fillStyle = danger ? '#a22633' : '#5a6988';
             ctx.fillRect(p.x + jitterX, p.y, p.w, p.h);
-            ctx.fillStyle = danger ? '#FF5500' : '#F59E0B';
+            ctx.fillStyle = danger ? '#f77622' : '#feae34';
             ctx.fillRect(p.x + jitterX, p.y, p.w, 3);
-            ctx.strokeStyle = danger ? '#EF4444' : '#64748B';
+            ctx.strokeStyle = danger ? '#e43b44' : '#262b44';
             ctx.strokeRect(p.x + jitterX + 0.5, p.y + 0.5, p.w - 1, p.h - 1);
 
             ctx.fillStyle = '#FFFFFF';
@@ -944,43 +738,43 @@ export function BaseMarioGame({ locale, fid, onHighScoreChange, onDailyRunEnd }:
             const jitterX = p.shake && !reducedMotion ? (Math.random() - 0.5) * 4 : 0;
             const px = p.x + jitterX;
             const warn = Boolean(p.falling || p.shake);
-            ctx.fillStyle = warn ? '#991B1B' : '#065F46';
+            ctx.fillStyle = warn ? '#a22633' : '#3e8948';
             ctx.fillRect(px, p.y + 9, p.w, p.h - 9);
-            ctx.fillStyle = warn ? '#F87171' : '#34D399';
+            ctx.fillStyle = warn ? '#f6757a' : '#63c74d';
             ctx.fillRect(px + 5, p.y + 9, 5, p.h - 9);
-            ctx.fillStyle = warn ? '#DC2626' : '#10B981';
+            ctx.fillStyle = warn ? '#e43b44' : '#63c74d';
             ctx.fillRect(px - 3, p.y, p.w + 6, 10);
-            ctx.strokeStyle = warn ? '#FCA5A5' : '#6EE7B7';
+            ctx.strokeStyle = warn ? '#f6757a' : '#265c42';
             ctx.strokeRect(px - 2.5, p.y + 0.5, p.w + 5, 9);
           } else if (p.type === 'question') {
             if (p.hit) {
-              ctx.fillStyle = '#1E293B';
+              ctx.fillStyle = '#733e39';
               ctx.fillRect(p.x, p.y, p.w, p.h);
-              ctx.strokeStyle = '#475569';
+              ctx.strokeStyle = '#3e2731';
               ctx.strokeRect(p.x + 0.5, p.y + 0.5, p.w - 1, p.h - 1);
-              ctx.fillStyle = '#64748B';
+              ctx.fillStyle = '#b86f50';
               ctx.fillRect(p.x + p.w / 2 - 2, p.y + p.h / 2 - 2, 4, 4);
             } else {
               const pulse = reducedMotion ? 0 : Math.sin(worldTick * 0.12) * 15;
-              ctx.fillStyle = pulse > 0 ? '#FBBF24' : '#F59E0B';
+              ctx.fillStyle = pulse > 0 ? '#fee761' : '#feae34';
               ctx.fillRect(p.x, p.y, p.w, p.h);
-              ctx.fillStyle = '#FEF3C7';
+              ctx.fillStyle = '#ead4aa';
               ctx.fillRect(p.x + 2, p.y + 2, p.w - 4, 3);
-              ctx.strokeStyle = '#B45309';
+              ctx.strokeStyle = '#733e39';
               ctx.strokeRect(p.x + 0.5, p.y + 0.5, p.w - 1, p.h - 1);
-              ctx.fillStyle = '#0F172A';
+              ctx.fillStyle = '#3e2731';
               ctx.font = '900 13px monospace';
               ctx.textAlign = 'center';
               ctx.fillText('?', p.x + p.w / 2, p.y + p.h / 2 + 5);
             }
           } else if (p.type === 'brick') {
-            ctx.fillStyle = '#263040';
+            ctx.fillStyle = '#b86f50';
             ctx.fillRect(p.x, p.y, p.w, p.h);
-            ctx.fillStyle = '#475569';
+            ctx.fillStyle = '#e4a672';
             ctx.fillRect(p.x + 1, p.y + 1, p.w - 2, 3);
-            ctx.strokeStyle = '#334155';
+            ctx.strokeStyle = '#733e39';
             ctx.strokeRect(p.x + 0.5, p.y + 0.5, p.w - 1, p.h - 1);
-            ctx.fillStyle = '#94A3B8';
+            ctx.fillStyle = '#733e39';
             ctx.fillRect(p.x + 3, p.y + 4, 2, 2);
             ctx.fillRect(p.x + p.w - 5, p.y + 4, 2, 2);
           }
@@ -989,9 +783,9 @@ export function BaseMarioGame({ locale, fid, onHighScoreChange, onDailyRunEnd }:
         // Revealed hidden trap blocks
         for (const tb of trollBlocks) {
           if (tb.revealed && tb.x > cameraX - 24 && tb.x < cameraX + CANVAS_WIDTH + 24) {
-            ctx.fillStyle = '#7F1D1D';
+            ctx.fillStyle = '#a22633';
             ctx.fillRect(tb.x, tb.y, tb.w, tb.h);
-            ctx.strokeStyle = '#EF4444';
+            ctx.strokeStyle = '#e43b44';
             ctx.lineWidth = 1.5;
             ctx.strokeRect(tb.x + 0.5, tb.y + 0.5, tb.w - 1, tb.h - 1);
             ctx.beginPath();
@@ -1012,32 +806,32 @@ export function BaseMarioGame({ locale, fid, onHighScoreChange, onDailyRunEnd }:
             ctx.translate(coin.x, coin.y + bounce);
 
             if (coin.type === 'fake_airdrop') {
-              ctx.fillStyle = 'rgba(239, 68, 68, 0.24)';
+              ctx.fillStyle = 'rgba(162, 38, 51, 0.35)';
               ctx.beginPath();
               ctx.arc(0, 0, 13, 0, Math.PI * 2);
               ctx.fill();
 
-              ctx.fillStyle = '#F59E0B';
+              ctx.fillStyle = '#feae34';
               ctx.beginPath();
               ctx.arc(0, 0, 10, 0, Math.PI * 2);
               ctx.fill();
-              ctx.strokeStyle = '#EF4444';
+              ctx.strokeStyle = '#e43b44';
               ctx.lineWidth = 2;
               ctx.stroke();
               ctx.lineWidth = 1;
 
-              ctx.fillStyle = '#0F172A';
+              ctx.fillStyle = '#3e2731';
               ctx.font = 'bold 7.5px monospace';
               ctx.textAlign = 'center';
               ctx.fillText('10K', 0, 2.8);
             } else if (coin.type === 'farcaster') {
               // Signal Orange diamond crystal
-              ctx.fillStyle = 'rgba(255, 85, 0, 0.22)';
+              ctx.fillStyle = 'rgba(247, 118, 34, 0.3)';
               ctx.beginPath();
               ctx.arc(0, 0, 12, 0, Math.PI * 2);
               ctx.fill();
 
-              ctx.fillStyle = '#FF5500';
+              ctx.fillStyle = '#f77622';
               ctx.beginPath();
               ctx.moveTo(0, -10);
               ctx.lineTo(9, 0);
@@ -1046,7 +840,7 @@ export function BaseMarioGame({ locale, fid, onHighScoreChange, onDailyRunEnd }:
               ctx.closePath();
               ctx.fill();
 
-              ctx.fillStyle = '#FED7AA';
+              ctx.fillStyle = '#feae34';
               ctx.beginPath();
               ctx.moveTo(0, -5);
               ctx.lineTo(4.5, 0);
@@ -1056,17 +850,17 @@ export function BaseMarioGame({ locale, fid, onHighScoreChange, onDailyRunEnd }:
               ctx.fill();
             } else {
               // Base Cobalt orb
-              ctx.fillStyle = 'rgba(0, 82, 255, 0.24)';
+              ctx.fillStyle = 'rgba(254, 231, 97, 0.35)';
               ctx.beginPath();
               ctx.arc(0, 0, 11, 0, Math.PI * 2);
               ctx.fill();
 
-              ctx.fillStyle = '#0052FF';
+              ctx.fillStyle = '#fee761';
               ctx.beginPath();
               ctx.arc(0, 0, 8, 0, Math.PI * 2);
               ctx.fill();
 
-              ctx.strokeStyle = '#FFFFFF';
+              ctx.strokeStyle = '#feae34';
               ctx.lineWidth = 2;
               ctx.beginPath();
               ctx.arc(0, 0, 4, 0, Math.PI * 2);
@@ -1084,7 +878,7 @@ export function BaseMarioGame({ locale, fid, onHighScoreChange, onDailyRunEnd }:
             const ey = enemy.y;
             const dir = enemy.vx >= 0 ? 1 : -1;
 
-            ctx.fillStyle = '#FCA5A5';
+            ctx.fillStyle = '#f6757a';
             ctx.beginPath();
             ctx.moveTo(ex + 2, ey + 5);
             ctx.lineTo(ex - 1, ey - 1);
@@ -1094,7 +888,7 @@ export function BaseMarioGame({ locale, fid, onHighScoreChange, onDailyRunEnd }:
             ctx.lineTo(ex + enemy.w - 6, ey + 3);
             ctx.fill();
 
-            ctx.fillStyle = '#DC2626';
+            ctx.fillStyle = '#a22633';
             ctx.beginPath();
             ctx.arc(ex + enemy.w / 2, ey + 9, 10, Math.PI, 0);
             ctx.lineTo(ex + enemy.w, ey + enemy.h - 2);
@@ -1102,18 +896,18 @@ export function BaseMarioGame({ locale, fid, onHighScoreChange, onDailyRunEnd }:
             ctx.closePath();
             ctx.fill();
 
-            ctx.fillStyle = '#0F172A';
+            ctx.fillStyle = '#3e2731';
             ctx.fillRect(ex + 2, ey + 5, enemy.w - 4, 6);
-            ctx.fillStyle = '#FDE047';
+            ctx.fillStyle = '#fee761';
             ctx.fillRect(ex + 4 + dir, ey + 6.5, 3.5, 3);
             ctx.fillRect(ex + 12 + dir, ey + 6.5, 3.5, 3);
 
             const step = reducedMotion ? 0 : Math.sin(worldTick * 0.3) * 1.5;
-            ctx.fillStyle = '#7F1D1D';
+            ctx.fillStyle = '#3e2731';
             ctx.fillRect(ex + 1, ey + enemy.h - 3, 7, 3);
             ctx.fillRect(ex + 12, ey + enemy.h - 3 + step * 0.3, 7, 3);
 
-            ctx.fillStyle = '#FEE2E2';
+            ctx.fillStyle = '#ffffff';
             ctx.font = 'bold 7px monospace';
             ctx.textAlign = 'center';
             ctx.fillText('FUD', ex + enemy.w / 2, ey + 16.5);
@@ -1121,13 +915,13 @@ export function BaseMarioGame({ locale, fid, onHighScoreChange, onDailyRunEnd }:
         }
 
         // Goal Beacon Flagpole
-        const beaconColor = flag.flees > 0 ? '#FF5500' : '#0052FF';
-        ctx.fillStyle = 'rgba(59, 130, 246, 0.14)';
+        const beaconColor = flag.flees > 0 ? '#f77622' : '#63c74d';
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.2)';
         ctx.fillRect(flag.x - 2, flag.y, flag.w + 4, flag.h);
-        ctx.fillStyle = '#CBD5E1';
+        ctx.fillStyle = '#c0cbdc';
         ctx.fillRect(flag.x + 2, flag.y, 4, flag.h);
 
-        ctx.fillStyle = '#F59E0B';
+        ctx.fillStyle = '#feae34';
         ctx.beginPath();
         ctx.arc(flag.x + 4, flag.y, 6.5, 0, Math.PI * 2);
         ctx.fill();
@@ -1188,6 +982,21 @@ export function BaseMarioGame({ locale, fid, onHighScoreChange, onDailyRunEnd }:
         ctx.restore();
         ctx.restore();
 
+        shownScore += (stateRef.current.score - shownScore) * 0.2;
+        if (Math.abs(stateRef.current.score - shownScore) < 1) shownScore = stateRef.current.score;
+        if (coinPop > 0) coinPop--;
+        if (hurtFlash > 0) hurtFlash--;
+        drawHud(ctx, CANVAS_WIDTH, CANVAS_HEIGHT, {
+          score: Math.round(shownScore),
+          coins: coinsCollected,
+          lives: stateRef.current.lives,
+          timeLeft: Math.ceil(timeLeftTicks / 60),
+          world: levelIdx === 'daily' ? 'DAILY' : `1-${levelIdx + 1}`,
+          slide: reducedMotion ? 0 : Math.max(0, 4 - Math.floor(worldTick / 3)),
+          coinPop: coinPop > 0,
+          hurt: !reducedMotion && hurtFlash > 0,
+        });
+
         if (stateRef.current.gameState === 'playing') {
           animationFrameId = requestAnimationFrame(gameLoop);
         }
@@ -1212,7 +1021,11 @@ export function BaseMarioGame({ locale, fid, onHighScoreChange, onDailyRunEnd }:
   );
 
   useEffect(() => {
+    // Let focused buttons, links and the guide dialog keep Space/arrow keys for themselves.
+    const ownsKey = (e: KeyboardEvent) => (e.target as HTMLElement | null)?.closest?.('button, a, input, dialog') != null;
+
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (ownsKey(e)) return;
       if (e.code === 'KeyR' && stateRef.current.gameState === 'playing') {
         startGame(dailyDay !== null ? 'daily' : levelIndex);
         return;
@@ -1226,6 +1039,7 @@ export function BaseMarioGame({ locale, fid, onHighScoreChange, onDailyRunEnd }:
     };
 
     const handleKeyUp = (e: KeyboardEvent) => {
+      if (ownsKey(e)) return;
       if (['ArrowLeft', 'KeyA'].includes(e.code)) setKey('left', false);
       if (['ArrowRight', 'KeyD'].includes(e.code)) setKey('right', false);
       if (['ArrowUp', 'KeyW', 'Space'].includes(e.code)) setKey('jump', false);
@@ -1367,18 +1181,6 @@ export function BaseMarioGame({ locale, fid, onHighScoreChange, onDailyRunEnd }:
       {/* Recessed Digital Telemetry Readout */}
       <div className="rounded-lg bg-canvas border border-line px-3 py-2 mb-3 flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="flex items-center gap-1 shrink-0" aria-label={`${t.lives}: ${lives}`}>
-            {Array.from({ length: 5 }).map((_, i) => (
-              <Heart
-                key={i}
-                aria-hidden="true"
-                className={`w-3.5 h-3.5 transition-colors ${
-                  i < lives ? 'text-danger fill-danger' : 'text-line-strong'
-                }`}
-              />
-            ))}
-          </div>
-
           <div className="hidden sm:flex items-center gap-2 min-w-0">
             <span className="w-px h-3.5 bg-line" aria-hidden="true" />
             <div className="w-20 h-1.5 rounded-full bg-elevated overflow-hidden">
@@ -1392,11 +1194,6 @@ export function BaseMarioGame({ locale, fid, onHighScoreChange, onDailyRunEnd }:
         </div>
 
         <div className="flex items-center gap-3 tabular-nums">
-          <div>
-            <span className="text-[11px] text-ink-muted mr-1.5">{t.score}</span>
-            <strong className="text-ink font-bold">{score}</strong>
-          </div>
-          <span className="w-px h-3.5 bg-line" aria-hidden="true" />
           <div className="flex items-center gap-1" title={`${t.best}: ${highScore}`}>
             <Trophy className="w-3.5 h-3.5 text-gold" aria-hidden="true" />
             <span className="text-ink font-semibold">{highScore}</span>
@@ -1411,6 +1208,8 @@ export function BaseMarioGame({ locale, fid, onHighScoreChange, onDailyRunEnd }:
 
       {/* Screen Viewport */}
       <div className="relative w-full rounded-lg overflow-hidden border border-line-strong bg-canvas aspect-[480/280]">
+        {/* Canvas HUD is not readable by assistive tech, so mirror it here */}
+        <p className="sr-only" role="status" aria-live="polite">{`${t.score}: ${score}, ${t.lives}: ${lives}`}</p>
         <canvas ref={canvasRef} width={480} height={280} className="w-full h-full block" />
 
         {gameState === 'idle' && (
@@ -1432,7 +1231,7 @@ export function BaseMarioGame({ locale, fid, onHighScoreChange, onDailyRunEnd }:
               <button
                 type="button"
                 onClick={() => startGame(dailyDay !== null ? 'daily' : levelIndex)}
-                className="min-h-[42px] px-5 rounded-lg bg-signal hover:bg-signal-hover border border-[#c23b00] border-b-[3px] text-white font-bold text-xs tracking-wide flex items-center gap-2 transition-colors"
+                className="min-h-[42px] px-5 rounded-lg bg-signal hover:bg-signal-hover border border-[#733e39] border-b-[3px] text-white font-bold text-xs tracking-wide flex items-center gap-2 transition-colors"
               >
                 <Play className="w-3.5 h-3.5 fill-white" aria-hidden="true" />
                 <span>{dailyDay !== null ? t.startDaily(today) : t.startStage(levelIndex + 1)}</span>
@@ -1482,7 +1281,7 @@ export function BaseMarioGame({ locale, fid, onHighScoreChange, onDailyRunEnd }:
               <button
                 type="button"
                 onClick={() => startGame(dailyDay !== null ? 'daily' : levelIndex)}
-                className="min-h-[40px] px-4 rounded-lg bg-signal hover:bg-signal-hover border border-[#c23b00] border-b-[3px] text-white font-bold text-xs flex items-center gap-1.5 transition-colors"
+                className="min-h-[40px] px-4 rounded-lg bg-signal hover:bg-signal-hover border border-[#733e39] border-b-[3px] text-white font-bold text-xs flex items-center gap-1.5 transition-colors"
               >
                 <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>{t.tryAgain}</span>
@@ -1525,7 +1324,7 @@ export function BaseMarioGame({ locale, fid, onHighScoreChange, onDailyRunEnd }:
                 <button
                   type="button"
                   onClick={() => startGame(levelIndex + 1, true)}
-                  className="min-h-[40px] px-4 rounded-lg bg-signal hover:bg-signal-hover border border-[#c23b00] border-b-[3px] text-white font-bold text-xs flex items-center gap-1.5 transition-colors"
+                  className="min-h-[40px] px-4 rounded-lg bg-signal hover:bg-signal-hover border border-[#733e39] border-b-[3px] text-white font-bold text-xs flex items-center gap-1.5 transition-colors"
                 >
                   <span>{t.nextStage(t.levelNames[levelIndex + 1] ?? LEVELS[levelIndex + 1].name)}</span>
                   <ChevronRight className="w-4 h-4" aria-hidden="true" />
@@ -1592,7 +1391,7 @@ export function BaseMarioGame({ locale, fid, onHighScoreChange, onDailyRunEnd }:
           className={`flex-1 md:flex-none md:min-w-[156px] max-w-[190px] h-13 px-5 rounded-lg border font-extrabold text-xs sm:text-sm tracking-wider flex items-center justify-center gap-2 transition-colors duration-75 ${
             padActive.jump
               ? 'bg-brand border-brand-bright text-white'
-              : 'bg-signal hover:bg-signal-hover border-[#c23b00] border-b-[3px] text-white'
+              : 'bg-signal hover:bg-signal-hover border-[#733e39] border-b-[3px] text-white'
           }`}
         >
           <ArrowUp className="w-4.5 h-4.5" aria-hidden="true" />

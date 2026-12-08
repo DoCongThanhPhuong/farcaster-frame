@@ -1,7 +1,7 @@
 import { headers } from 'next/headers';
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
-import { resolveBaseUrl } from '@/lib/url';
+import { ICON_URL, resolveBaseUrl } from '@/lib/url';
 import './globals.css';
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -23,7 +23,7 @@ export async function generateMetadata(): Promise<Metadata> {
         name: 'FarBase Rush',
         url: baseUrl,
         splashImageUrl: `${baseUrl}/splash.png`,
-        splashBackgroundColor: '#0d0f12',
+        splashBackgroundColor: '#181425',
       },
     },
   };
@@ -34,9 +34,9 @@ export async function generateMetadata(): Promise<Metadata> {
     description:
       'Dodge hidden traps, survive collapsing bridges, and compete on the global Farcaster Daily Leaderboard.',
     icons: {
-      icon: [{ url: '/icon.png', type: 'image/png' }],
-      shortcut: '/icon.png',
-      apple: '/icon.png',
+      icon: [{ url: ICON_URL, type: 'image/png' }],
+      shortcut: ICON_URL,
+      apple: ICON_URL,
     },
     openGraph: {
       title: 'FarBase Rush | Trap Arcade & Daily Leaderboard',

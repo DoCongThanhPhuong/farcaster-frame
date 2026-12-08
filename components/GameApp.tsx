@@ -10,7 +10,7 @@ import { ShareCastCard } from './ShareCastCard';
 import { dailyNumber } from '@/lib/levels';
 import { detectLocale, I18N, saveLocale, type Locale } from '@/lib/i18n';
 
-export function AirdropApp() {
+export function GameApp() {
   const [locale, setLocale] = useState<Locale>('vi');
   const [isInMiniApp, setIsInMiniApp] = useState(false);
   const [sdkChecked, setSdkChecked] = useState(false);
@@ -19,6 +19,13 @@ export function AirdropApp() {
     username?: string;
     pfpUrl?: string;
   } | null>(null);
+
+  // Re-read the UTC day every 30s so a tab left open across midnight moves to the new daily map.
+  const [currentDay, setCurrentDay] = useState(dailyNumber);
+  useEffect(() => {
+    const id = setInterval(() => setCurrentDay(dailyNumber()), 30_000);
+    return () => clearInterval(id);
+  }, []);
 
   const [gameHighScore, setGameHighScore] = useState(0);
   const [lastDailyRun, setLastDailyRun] = useState<DailyRun | null>(null);
@@ -31,6 +38,10 @@ export function AirdropApp() {
     setLocale(detected);
     saveLocale(detected);
   }, []);
+
+  useEffect(() => {
+    document.documentElement.lang = locale;
+  }, [locale]);
 
   const handleLocaleChange = (next: Locale) => {
     setLocale(next);
@@ -73,7 +84,6 @@ export function AirdropApp() {
     initSdk();
   }, []);
 
-  const currentDay = dailyNumber();
 
   return (
     <div className="min-h-dvh flex flex-col bg-canvas">

@@ -1,4 +1,5 @@
 import { ImageResponse } from 'next/og';
+import { PixelMark } from '@/lib/brandIcon';
 
 export function GET() {
   return new ImageResponse(
@@ -7,33 +8,19 @@ export function GET() {
         style={{
           width: '100%',
           height: '100%',
-          borderRadius: 56,
-          background: '#0052ff',
+          background: '#0099db',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
           position: 'relative',
         }}
       >
-        <svg width="150" height="150" viewBox="0 0 24 24">
-          <polygon points="13.5,2.5 5.5,13 10.7,13 9.5,21.5 18.5,11 13.2,11" fill="#ffffff" />
-        </svg>
-        <div
-          style={{
-            position: 'absolute',
-            right: 0,
-            bottom: 0,
-            width: 72,
-            height: 72,
-            borderBottomRightRadius: 56,
-            background: '#ff5500',
-          }}
-        />
+        <PixelMark width={880} head />
       </div>
     ),
     {
-      width: 256,
-      height: 256,
+      width: 1024,
+      height: 1024,
       headers: { 'Cache-Control': 'public, max-age=86400' },
     }
   );

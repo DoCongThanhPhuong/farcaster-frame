@@ -53,6 +53,21 @@ export const POINTS = {
 };
 
 // Highest score a clean run of this level can reach: every real coin, every ? block, every stomp, the flag.
+/** Time limit: ~6x the time a clean run needs (3.5px/tick at 60 ticks/s), plus 30s, so deaths and retries still fit. */
+export function levelTimeSeconds(level: Level): number {
+  return Math.ceil(level.flagX / 210) * 6 + 30;
+}
+
+// A run started just before UTC midnight still counts for its own day if it ends within this window.
+export const SUBMIT_GRACE_MS = 10 * 60 * 1000;
+
+/** Why a daily score must be refused, or null if it is acceptable. */
+export function submissionError(day: number, score: number, now = Date.now()): 'ended' | 'impossible' | null {
+  if (day !== dailyNumber(now) && day !== dailyNumber(now - SUBMIT_GRACE_MS)) return 'ended';
+  if (score < 0 || score > maxScore(dailyLevel(day))) return 'impossible';
+  return null;
+}
+
 export function maxScore(level: Level): number {
   const coins = level.coins.reduce((sum, c) => sum + (c.type === 'fake_airdrop' ? 0 : POINTS[c.type]), 0);
   const questions = level.platforms.filter((p) => p.type === 'question').length * POINTS.question;

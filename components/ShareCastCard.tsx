@@ -4,12 +4,13 @@ import { useState } from 'react';
 import { Share2, Check, Link2 } from 'lucide-react';
 import sdk from '@farcaster/frame-sdk';
 import { I18N, type Locale } from '@/lib/i18n';
+import { DEFAULT_HOST } from '@/lib/url';
 
 export function getAppUrl(): string {
   if (typeof window !== 'undefined') return window.location.origin;
   return process.env.NEXT_PUBLIC_HOST
     ? `https://${process.env.NEXT_PUBLIC_HOST}`
-    : 'https://farcaster-frame-sepia.vercel.app';
+    : `https://${DEFAULT_HOST}`;
 }
 
 export async function shareCast(text: string): Promise<void> {

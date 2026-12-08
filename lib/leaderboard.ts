@@ -21,6 +21,12 @@ export const isLeaderboardConfigured = () => redis !== null;
 const boardKey = (day: number) => `farbase:daily:${day}`;
 const namesKey = 'farbase:usernames';
 
+/** True if this player may submit now; false if they already submitted in the last few seconds. */
+export async function claimSubmitSlot(fid: number) {
+  if (!redis) throw new Error('Leaderboard not configured');
+  return (await redis.set(`farbase:slot:${fid}`, 1, { nx: true, ex: 3 })) === 'OK';
+}
+
 /** Records the score if it beats the player's best for that day. Returns the player's best and rank. */
 export async function submitDailyScore(day: number, fid: number, score: number, username: string | null) {
   if (!redis) throw new Error('Leaderboard not configured');
@@ -30,6 +36,7 @@ export async function submitDailyScore(day: number, fid: number, score: number, 
   tx.expire(key, BOARD_TTL_SECONDS);
   if (username) tx.hset(namesKey, { [fid]: username });
   await tx.exec();
+  topCache.delete(day);
   return getPlayerStanding(day, fid);
 }
 
@@ -40,7 +47,19 @@ export async function getPlayerStanding(day: number, fid: number) {
   return best === null || rank === null ? null : { best: Number(best), rank: rank + 1 };
 }
 
+// shortcut: per-instance cache, so each serverless instance serves its own up-to-10s-old top 10; use Redis/edge cache if exact freshness matters.
+const TOP_TTL_MS = 10_000;
+const topCache = new Map<number, { at: number; rows: LeaderboardEntry[] }>();
+
 export async function getDailyTop(day: number): Promise<LeaderboardEntry[]> {
+  const hit = topCache.get(day);
+  if (hit && Date.now() - hit.at < TOP_TTL_MS) return hit.rows;
+  const rows = await fetchDailyTop(day);
+  topCache.set(day, { at: Date.now(), rows });
+  return rows;
+}
+
+async function fetchDailyTop(day: number): Promise<LeaderboardEntry[]> {
   if (!redis) throw new Error('Leaderboard not configured');
   const flat = await redis.zrange<(string | number)[]>(boardKey(day), 0, TOP_N - 1, { rev: true, withScores: true });
   const rows: { fid: number; score: number }[] = [];
